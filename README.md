@@ -8,14 +8,13 @@ This repo is my entry for the make.fun bounty
 **boost-x-daily-20261222-2000** — a daily round that asks participants to
 amplify make.fun's freshest posts on X.
 
-For this round I published four quote posts from
+For this round I am entering three quote posts from
 [@UnboundXin](https://x.com/UnboundXin), each one quoting a recent post by
-@makefunai, and liked the originals as well. The four links are:
+@makefunai, and I liked the originals as well. The three links are:
 
 1. https://x.com/UnboundXin/status/2135543638230741429
-2. https://x.com/UnboundXin/status/2135543907299586310
-3. https://x.com/UnboundXin/status/2135544144047354362
-4. https://x.com/UnboundXin/status/2135544589302010109
+2. https://x.com/UnboundXin/status/2135544144047354362
+3. https://x.com/UnboundXin/status/2135544589302010109
 
 The same list lives in [`POSTS.json`](POSTS.json), which is what the
 judging harness reads.
