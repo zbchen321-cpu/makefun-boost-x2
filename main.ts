@@ -1,75 +1,78 @@
-// Entry point for the make.fun boost bounty.
+// Boost bounty entry validator / copier.
 //
-// The job here is deliberately small: take the list of quote-post links
-// declared in POSTS.json, check that every link is well formed, and hand
-// the file over to the judging harness untouched. If anything about the
-// list looks off, we fail loudly instead of emitting a half-valid entry.
+// Reads POSTS.json from MAKEFUN_BOT_DIR, sanity-checks the declared
+// quote-post links, and — only if everything checks out — copies the
+// file verbatim into MAKEFUN_OUTPUT_DIR for the judging harness.
+// Any problem aborts with a message on stderr and exit code 1, and
+// nothing is written in that case.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// A canonical X status URL: https://x.com/<handle>/status/<id>
-const STATUS_URL = /^https:\/\/x\.com\/[A-Za-z0-9_]+\/status\/\d+$/;
+// Canonical X status link: https://x.com/<handle>/status/<numeric id>
+const STATUS_LINK = /^https:\/\/x\.com\/[A-Za-z0-9_]+\/status\/\d+$/;
 
-// The bounty asks for at most four quote posts.
+// The bounty accepts between one and four quote posts.
+const MIN_POSTS = 1;
 const MAX_POSTS = 4;
 
-function fail(message: string): never {
-  console.error(`error: ${message}`);
+function abort(reason: string): never {
+  console.error(`error: ${reason}`);
   process.exit(1);
 }
 
-// Where the entry files live, and where the result should be dropped.
-// Both fall back to sensible local defaults so `node main.ts` just works.
 const botDir: string = process.env.MAKEFUN_BOT_DIR ?? ".";
 const outputDir: string = process.env.MAKEFUN_OUTPUT_DIR ?? "out";
+const sourcePath: string = join(botDir, "POSTS.json");
 
-const postsPath: string = join(botDir, "POSTS.json");
-
-if (!existsSync(postsPath)) {
-  fail(`POSTS.json not found at ${postsPath}`);
-}
-
-// Keep the raw bytes around: on success we copy them verbatim, so the
-// output is byte-for-byte identical to the source file.
-const raw: Buffer = readFileSync(postsPath);
-
-let parsed: unknown;
+// Grab the raw bytes first. On success these exact bytes are what we
+// emit, so the output matches the input byte for byte.
+let raw: Buffer;
 try {
-  // Some editors save JSON with a leading UTF-8 BOM, which JSON.parse
-  // rejects even though the document itself is fine. Drop that one
-  // marker for parsing only; the bytes we emit stay untouched.
-  const text = raw.toString("utf8").replace(/^\uFEFF/, "");
-  parsed = JSON.parse(text);
+  raw = readFileSync(sourcePath);
 } catch {
-  fail("POSTS.json is not valid JSON");
+  abort(`could not read POSTS.json at ${sourcePath}`);
 }
 
-if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-  fail('POSTS.json must be an object like {"posts": [...]}');
+// Parse a text view of the file. A leading UTF-8 BOM is tolerated for
+// parsing (some editors add one), but it is never stripped from the
+// bytes we copy out.
+let document: unknown;
+try {
+  const text = raw.toString("utf8").replace(/^\uFEFF/, "");
+  document = JSON.parse(text);
+} catch {
+  abort("POSTS.json does not contain valid JSON");
 }
 
-const posts: unknown = (parsed as Record<string, unknown>).posts;
+if (typeof document !== "object" || document === null || Array.isArray(document)) {
+  abort('POSTS.json must be a JSON object with a "posts" array');
+}
+
+const posts: unknown = (document as Record<string, unknown>)["posts"];
 
 if (!Array.isArray(posts)) {
-  fail('"posts" must be an array of status URLs');
+  abort('"posts" must be an array of X status URLs');
 }
 
-if (posts.length < 1 || posts.length > MAX_POSTS) {
-  fail(`"posts" must contain between 1 and ${MAX_POSTS} links, got ${posts.length}`);
+if (posts.length < MIN_POSTS || posts.length > MAX_POSTS) {
+  abort(`"posts" must list ${MIN_POSTS} to ${MAX_POSTS} links, found ${posts.length}`);
 }
 
-const seen = new Set<string>();
-for (const entry of posts) {
-  if (typeof entry !== "string" || !STATUS_URL.test(entry)) {
-    fail(`invalid status URL: ${JSON.stringify(entry)}`);
+// Every entry must be a well-formed status URL, and no link may repeat.
+const alreadySeen = new Set<string>();
+for (const link of posts) {
+  if (typeof link !== "string" || !STATUS_LINK.test(link)) {
+    abort(`not a valid X status URL: ${JSON.stringify(link)}`);
   }
-  if (seen.has(entry)) {
-    fail(`duplicate status URL: ${entry}`);
+  if (alreadySeen.has(link)) {
+    // Each quote post may be declared only once; a repeat would waste
+    // one of the four slots and likely fail entry validation upstream.
+    abort(`duplicate link in "posts" (each post may appear once): ${link}`);
   }
-  seen.add(entry);
+  alreadySeen.add(link);
 }
 
-// Validation passed: emit the original file unchanged.
+// All checks passed: hand the untouched file to the output directory.
 mkdirSync(outputDir, { recursive: true });
 writeFileSync(join(outputDir, "POSTS.json"), raw);
