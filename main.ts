@@ -1,83 +1,71 @@
-// Entry point for the make.fun "Boost make.fun's newest posts on X" bounty.
+// Entry point for the make.fun boost bounty.
 //
-// Contract (make.fun kit starter):
-//   MAKEFUN_BOT_DIR=. MAKEFUN_OUTPUT_DIR=out node main.ts
-// copies POSTS.json from the bot directory to <output dir>/POSTS.json.
-// On success nothing is printed and the exit code is 0. The output is a
-// byte-for-byte copy of the input, so repeated runs are identical.
-//
-// Before copying, POSTS.json is validated:
-//   - it must be a JSON object with a "posts" array;
-//   - the array must contain between 1 and 4 entries;
-//   - every entry must be an x.com status link
-//     (https://x.com/<handle>/status/<numeric id>);
-//   - no link may appear more than once.
-// Any validation failure exits with code 1 and writes no output.
-//
-// No network, no clock, and no files outside the bot/output directories
-// are read, keeping the run deterministic.
+// The job here is deliberately small: take the list of quote-post links
+// declared in POSTS.json, check that every link is well formed, and hand
+// the file over to the judging harness untouched. If anything about the
+// list looks off, we fail loudly instead of emitting a half-valid entry.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const botDir = process.env.MAKEFUN_BOT_DIR ?? ".";
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? "out";
-const postsPath = join(botDir, "POSTS.json");
-const outputPath = join(outputDir, "POSTS.json");
+// A canonical X status URL: https://x.com/<handle>/status/<id>
+const STATUS_URL = /^https:\/\/x\.com\/[A-Za-z0-9_]+\/status\/\d+$/;
 
-// A status link looks like https://x.com/<handle>/status/<numeric id>.
-// Handles are letters, digits and underscores; status ids are digits.
-const statusLink = /^https:\/\/x\.com\/[A-Za-z0-9_]+\/status\/\d+$/;
+// The bounty asks for at most four quote posts.
+const MAX_POSTS = 4;
 
-function fail(reason: string): never {
-  console.error(`POSTS.json is not valid: ${reason}`);
+function fail(message: string): never {
+  console.error(`error: ${message}`);
   process.exit(1);
 }
 
-// Read the raw bytes so the copy below is byte-for-byte identical.
-let raw: Buffer;
-try {
-  raw = readFileSync(postsPath);
-} catch {
-  fail("the file could not be read");
+// Where the entry files live, and where the result should be dropped.
+// Both fall back to sensible local defaults so `node main.ts` just works.
+const botDir: string = process.env.MAKEFUN_BOT_DIR ?? ".";
+const outputDir: string = process.env.MAKEFUN_OUTPUT_DIR ?? "out";
+
+const postsPath: string = join(botDir, "POSTS.json");
+
+if (!existsSync(postsPath)) {
+  fail(`POSTS.json not found at ${postsPath}`);
 }
 
-// Parse it as JSON for validation.
+// Keep the raw bytes around: on success we copy them verbatim, so the
+// output is byte-for-byte identical to the source file.
+const raw: Buffer = readFileSync(postsPath);
+
 let parsed: unknown;
 try {
   parsed = JSON.parse(raw.toString("utf8"));
 } catch {
-  fail("the file is not valid JSON");
+  fail("POSTS.json is not valid JSON");
 }
 
-// Expect an object shaped like { "posts": [...] }.
-if (typeof parsed !== "object" || parsed === null || !("posts" in parsed)) {
-  fail('expected an object with a "posts" list');
+if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+  fail('POSTS.json must be an object like {"posts": [...]}');
 }
 
-const posts = (parsed as { posts: unknown }).posts;
+const posts: unknown = (parsed as Record<string, unknown>).posts;
 
 if (!Array.isArray(posts)) {
-  fail('"posts" must be a list of links');
+  fail('"posts" must be an array of status URLs');
 }
 
-// The bounty allows one to four boosted posts.
-if (posts.length < 1 || posts.length > 4) {
-  fail(`expected 1 to 4 posts, found ${posts.length}`);
+if (posts.length < 1 || posts.length > MAX_POSTS) {
+  fail(`"posts" must contain between 1 and ${MAX_POSTS} links, got ${posts.length}`);
 }
 
-// Every entry must be a well-formed x.com status link.
-for (const post of posts) {
-  if (typeof post !== "string" || !statusLink.test(post)) {
-    fail(`not an x.com status link: ${String(post)}`);
+const seen = new Set<string>();
+for (const entry of posts) {
+  if (typeof entry !== "string" || !STATUS_URL.test(entry)) {
+    fail(`invalid status URL: ${JSON.stringify(entry)}`);
   }
+  if (seen.has(entry)) {
+    fail(`duplicate status URL: ${entry}`);
+  }
+  seen.add(entry);
 }
 
-// The same post listed twice would double-count one act, so reject it.
-if (new Set(posts).size !== posts.length) {
-  fail("the same post is listed more than once");
-}
-
-// Validation passed: copy POSTS.json into the output directory, silently.
+// Validation passed: emit the original file unchanged.
 mkdirSync(outputDir, { recursive: true });
-writeFileSync(outputPath, raw);
+writeFileSync(join(outputDir, "POSTS.json"), raw);
