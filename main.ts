@@ -36,7 +36,11 @@ const raw: Buffer = readFileSync(postsPath);
 
 let parsed: unknown;
 try {
-  parsed = JSON.parse(raw.toString("utf8"));
+  // Some editors save JSON with a leading UTF-8 BOM, which JSON.parse
+  // rejects even though the document itself is fine. Drop that one
+  // marker for parsing only; the bytes we emit stay untouched.
+  const text = raw.toString("utf8").replace(/^\uFEFF/, "");
+  parsed = JSON.parse(text);
 } catch {
   fail("POSTS.json is not valid JSON");
 }
